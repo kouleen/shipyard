@@ -1,0 +1,18 @@
+services:
+  shipyard:
+    build: .
+    container_name: shipyard
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      SHIPYARD_MAX_PARALLEL: "2"
+      SHIPYARD_QUEUE_SIZE: "64"
+      TZ: Asia/Shanghai
+    volumes:
+      # 构建、推送与容器启动都走宿主机 Docker daemon。
+      - /var/run/docker.sock:/var/run/docker.sock
+      - shipyard-data:/data
+
+volumes:
+  shipyard-data:

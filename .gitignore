@@ -1,0 +1,8 @@
+.idea/
+shipyard
+*.db
+*.db-shm
+*.db-wal
+data/
+node_modules/
+.DS_Store
