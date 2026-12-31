@@ -8,6 +8,8 @@ services:
     environment:
       SHIPYARD_MAX_PARALLEL: "2"
       SHIPYARD_QUEUE_SIZE: "64"
+      # 未设置密码时，首次启动会在容器日志中打印随机初始密码
+      # SHIPYARD_ADMIN_PASSWORD: "change-me-please"
       TZ: Asia/Shanghai
     volumes:
       # 构建、推送与容器启动都走宿主机 Docker daemon。

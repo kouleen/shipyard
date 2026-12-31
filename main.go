@@ -37,6 +37,18 @@ func main() {
 	exec := runner.NewDockerExecutor(cfg.WorkDir, cfg.GitBin)
 	svc := service.New(cfg, st, broker, exec)
 
+	generated, err := svc.EnsureAdmin()
+	if err != nil {
+		log.Fatalf("初始化管理员账号失败: %v", err)
+	}
+	if generated != "" {
+		adminUser := cfg.AdminUser
+		if adminUser == "" {
+			adminUser = "admin"
+		}
+		log.Printf("首次启动已生成管理员账号 %s，初始密码: %s（请妥善保存；设置 SHIPYARD_ADMIN_PASSWORD 可固定密码）", adminUser, generated)
+	}
+
 	// 上次进程遗留的 queued/running 运行统一标记中断，避免界面永远停在「进行中」。
 	svc.RecoverInterrupted()
 

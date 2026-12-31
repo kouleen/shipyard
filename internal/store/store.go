@@ -31,7 +31,7 @@ func Open(dbPath string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("打开 SQLite 失败: %w", err)
 	}
-	if err := db.AutoMigrate(&model.Project{}, &model.Run{}); err != nil {
+	if err := db.AutoMigrate(&model.Project{}, &model.Run{}, &model.AuthUser{}); err != nil {
 		return nil, fmt.Errorf("数据库迁移失败: %w", err)
 	}
 	return &Store{DB: db}, nil

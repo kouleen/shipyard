@@ -25,6 +25,12 @@ type Config struct {
 	LogLimitBytes int
 	// SSEKeepAlive SSE 保活注释帧间隔，0 表示禁用。
 	SSEKeepAlive time.Duration
+	// AdminUser 管理员用户名，默认 admin。
+	AdminUser string
+	// AdminPassword 管理员密码；显式设置时每次启动都会把数据库密码重置为该值。
+	AdminPassword string
+	// SessionTTL 登录会话有效期，会话保存在进程内存，重启后全部失效。
+	SessionTTL time.Duration
 }
 
 // Load 从环境变量读取配置，缺省时使用内置默认值。
@@ -38,6 +44,9 @@ func Load() *Config {
 		QueueSize:     clampInt(getint("SHIPYARD_QUEUE_SIZE", 64), 1, 4096),
 		LogLimitBytes: clampInt(getint("SHIPYARD_LOG_LIMIT_BYTES", 512<<10), 4<<10, 16<<20),
 		SSEKeepAlive:  loadKeepAlive(),
+		AdminUser:     getenv("SHIPYARD_ADMIN_USER", "admin"),
+		AdminPassword: os.Getenv("SHIPYARD_ADMIN_PASSWORD"),
+		SessionTTL:    loadSessionTTL(),
 	}
 }
 
@@ -51,6 +60,20 @@ func loadKeepAlive() time.Duration {
 	d, err := time.ParseDuration(raw)
 	if err != nil || d < 0 {
 		return defaultInterval
+	}
+	return d
+}
+
+// loadSessionTTL 读取登录会话有效期，默认 24h；非法格式或非正值回退默认。
+func loadSessionTTL() time.Duration {
+	const defaultTTL = 24 * time.Hour
+	raw := os.Getenv("SHIPYARD_SESSION_TTL")
+	if raw == "" {
+		return defaultTTL
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		return defaultTTL
 	}
 	return d
 }

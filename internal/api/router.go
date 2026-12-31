@@ -35,21 +35,28 @@ func (h *Handler) NewRouter() (*gin.Engine, error) {
 	r.Use(requestLogger())
 
 	api := r.Group("/api")
+	api.GET("/health", func(c *gin.Context) { ok(c, gin.H{"status": "up"}) })
+	// 登录接口公开，其余 /api 路由统一要求有效会话。
+	api.POST("/auth/login", h.login)
+
+	secured := api.Group("")
+	secured.Use(h.requireAuth)
 	{
-		api.GET("/health", func(c *gin.Context) { ok(c, gin.H{"status": "up"}) })
-		api.GET("/events", h.events)
+		secured.GET("/auth/me", h.me)
+		secured.POST("/auth/logout", h.logout)
+		secured.GET("/events", h.events)
 
-		api.GET("/projects", h.listProjects)
-		api.POST("/projects", h.createProject)
-		api.GET("/projects/:id", h.getProject)
-		api.PUT("/projects/:id", h.updateProject)
-		api.DELETE("/projects/:id", h.deleteProject)
-		api.POST("/projects/:id/runs", h.triggerRun)
-		api.POST("/projects/:id/secret", h.regenerateSecret)
+		secured.GET("/projects", h.listProjects)
+		secured.POST("/projects", h.createProject)
+		secured.GET("/projects/:id", h.getProject)
+		secured.PUT("/projects/:id", h.updateProject)
+		secured.DELETE("/projects/:id", h.deleteProject)
+		secured.POST("/projects/:id/runs", h.triggerRun)
+		secured.POST("/projects/:id/secret", h.regenerateSecret)
 
-		api.GET("/runs", h.listRuns)
-		api.GET("/runs/:id", h.getRun)
-		api.DELETE("/runs/:id", h.deleteRun)
+		secured.GET("/runs", h.listRuns)
+		secured.GET("/runs/:id", h.getRun)
+		secured.DELETE("/runs/:id", h.deleteRun)
 	}
 
 	// Webhook 回调：密钥在路径里，独立于 /api 前缀，方便直接填入各平台。

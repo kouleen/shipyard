@@ -15,6 +15,7 @@ Shipyard 是一个轻量的 Webhook 自动构建发布服务：收到代码仓�
 - 推送与部署可独立关闭；部署支持端口、环境变量、目录挂载、网络与重启策略
 - 服务重启后自动把中断的运行标记为失败，不会永远停留在「进行中」
 - 响应式界面，手机上自动转为卡片布局
+- 单管理员登录保护，接口统一鉴权，令牌失效自动回到登录页
 
 ## 工作流程
 
@@ -40,7 +41,11 @@ SHIPYARD_WORK_DIR=./data/repos \
 ./shipyard
 ```
 
-打开 `http://127.0.0.1:8080` 即可使用。
+打开 `http://127.0.0.1:8080` 即可使用。首次启动若未设置管理员密码，服务会生成随机初始密码并打印在启动日志中；也可以显式指定：
+
+```bash
+SHIPYARD_ADMIN_PASSWORD='your-password' ./shipyard
+```
 
 ### 方式二：Docker Compose
 
@@ -49,6 +54,12 @@ docker compose up -d --build
 ```
 
 Compose 会挂载宿主机 `/var/run/docker.sock`，构建、推送和容器启动都直接使用宿主机 Docker daemon；SQLite 与代码缓存保存在 `shipyard-data` 数据卷（容器内 `/data`）。面板地址为 `http://127.0.0.1:8080`。
+
+未设置管理员密码时，初始密码会打印在容器日志中：
+
+```bash
+docker compose logs shipyard | grep 初始密码
+```
 
 ## 环境变量
 
@@ -62,10 +73,22 @@ Compose 会挂载宿主机 `/var/run/docker.sock`，构建、推送和容器启�
 | `SHIPYARD_QUEUE_SIZE` | `64` | 等待队列长度，范围 1–4096，超出后返回 429 |
 | `SHIPYARD_LOG_LIMIT_BYTES` | `524288`（512 KiB） | 单次运行入库日志上限，范围 4 KiB–16 MiB |
 | `SHIPYARD_SSE_KEEPALIVE` | `30s` | SSE 保活间隔，设为 `0` 关闭 |
+| `SHIPYARD_ADMIN_USER` | `admin` | 管理员用户名 |
+| `SHIPYARD_ADMIN_PASSWORD` | 空 | 管理员密码；显式设置后每次启动都会重置为该值，留空则首次生成随机密码并打印到日志 |
+| `SHIPYARD_SESSION_TTL` | `24h` | 登录会话有效期；会话存进程内存，重启后全部失效 |
 
 时区通过 `TZ` 控制（镜像默认 `Asia/Shanghai`），影响日志时间与标签模板的 `{date}` / `{time}`。
 
 ## 使用说明
+
+### 0. 登录面板
+
+打开面板后需要先登录：
+
+- 设置了 `SHIPYARD_ADMIN_PASSWORD`：使用 `SHIPYARD_ADMIN_USER`（默认 `admin`）和该密码登录。
+- 未设置密码：首次启动会在日志中打印一次随机初始密码，例如 `首次启动已生成管理员账号 admin，初始密码: ...`。
+- 忘记密码：设置 `SHIPYARD_ADMIN_PASSWORD` 后重启服务即可重置。
+- 登录会话默认 24 小时，保存在进程内存中，服务重启后需要重新登录；侧边栏底部「退出」可主动登出。
 
 ### 1. 新建应用
 
@@ -234,7 +257,10 @@ curl -X POST http://127.0.0.1:8080/hook/<webhook密钥> \
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/health` | 健康检查 |
+| GET | `/api/health` | 健康检查（公开） |
+| POST | `/api/auth/login` | 管理员登录（公开），返回会话令牌 |
+| GET | `/api/auth/me` | 当前登录用户 |
+| POST | `/api/auth/logout` | 登出并销毁当前令牌 |
 | GET | `/api/events` | SSE 事件流（`ready` / `run_update` / `run_log`） |
 | GET | `/api/projects` | 应用列表 |
 | POST | `/api/projects` | 创建应用 |
@@ -256,17 +282,26 @@ curl -X POST http://127.0.0.1:8080/hook/<webhook密钥> \
 
 出错时 `code` 非 0，`message` 为中文原因。
 
+除 `/api/health`、`/api/auth/login` 与 Webhook `/hook/:token` 外，所有接口都需要携带登录令牌：
+
+```bash
+curl -H "Authorization: Bearer <token>" http://127.0.0.1:8080/api/projects
+```
+
+SSE 受 EventSource 限制无法自定义请求头，可以用 `?access_token=<token>` 传递令牌。未登录或令牌失效统一返回 `401`，前端会自动回到登录页。
+
 ## 目录结构
 
 ```
 .
 ├── main.go                  # 入口：装配配置、存储、事件总线、执行器与 HTTP 服务
 ├── internal
-│   ├── api                  # Gin 路由、REST 接口、Webhook 与 SSE
+│   ├── api                  # Gin 路由、REST 接口、登录鉴权、Webhook 与 SSE
+│   ├── auth                 # 密码哈希与会话令牌生成
 │   ├── config               # 环境变量配置
 │   ├── event                # 进程内事件总线（SSE 广播）
 │   ├── gitx                 # git 拉取与日志包装
-│   ├── model                # Project / Run 数据模型
+│   ├── model                # Project / Run / AuthUser 数据模型
 │   ├── runner               # Docker 构建、推送、部署与构建上下文打包
 │   ├── service              # 应用管理、流水线、运行记录
 │   ├── store                # SQLite 初始化与 AutoMigrate
@@ -290,7 +325,7 @@ go test ./...
 
 ## 注意事项
 
-- **没有内置登录鉴权**：面板与 API 任何人都能访问，请只在内网使用，或放在带鉴权的反向代理 / VPN 之后。
+- **内置单管理员登录**：除登录、健康检查与 Webhook 外的接口都需要有效会话；Webhook 仍通过路径密钥鉴权，建议全站使用 HTTPS 并妥善保管密钥。
 - Webhook 密钥就是回调凭据，泄露后请立即在应用里重置；签名头存在时会强制校验，未携带签名头的自定义请求仅依赖路径密钥。
 - 仓库密码与镜像仓库密码以明文存储在 SQLite 中，请限制数据库文件与备份的访问权限。
 - 容器挂载 `/var/run/docker.sock` 等同于宿主机 root 权限，Shipyard 应部署在可信环境。

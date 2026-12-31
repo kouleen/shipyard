@@ -31,6 +31,8 @@ type Service struct {
 	queue chan job
 	locks sync.Map
 	wg    sync.WaitGroup
+
+	sessions *sessionStore
 }
 
 // job 队列中待执行的运行 ID。
@@ -41,11 +43,12 @@ type job struct {
 // New 创建业务服务。
 func New(cfg *config.Config, st *store.Store, broker *event.Broker, exec runner.Executor) *Service {
 	return &Service{
-		cfg:    cfg,
-		store:  st,
-		broker: broker,
-		exec:   exec,
-		queue:  make(chan job, cfg.QueueSize),
+		cfg:      cfg,
+		store:    st,
+		broker:   broker,
+		exec:     exec,
+		queue:    make(chan job, cfg.QueueSize),
+		sessions: newSessionStore(),
 	}
 }
 

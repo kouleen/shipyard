@@ -1,6 +1,9 @@
-// 应用外壳：hash 路由、侧边导航、全局 SSE 接线与运行完成提示。
+// 应用外壳：登录引导、hash 路由、侧边导航、全局 SSE 接线与运行完成提示。
 import { connectSSE } from './sse.js';
+import { setUnauthorizedHandler, getToken } from './api.js';
+import { fetchMe, logout, resetSession, user } from './auth.js';
 import { toast, escapeHTML } from './ui.js';
+import { renderLogin } from './views/login.js';
 import { projectsView } from './views/projects.js';
 import { runsView } from './views/runs.js';
 
@@ -12,6 +15,8 @@ const routes = [
 const navIcons = { '/projects': '⚓', '/runs': '🧾' };
 let activeCleanup = null;
 let sseConn = null;
+let loginVisible = false;
+let loginCleanup = null;
 // 记录最近一次运行状态，只在 queued/running → success/failed 的跃迁上弹提示，
 // 避免页面刷新或重连回放造成重复 toast。
 const runStatusCache = new Map();
@@ -38,7 +43,15 @@ function renderNav() {
   });
 }
 
+function renderUserBlock() {
+  const current = user();
+  if (current) {
+    document.getElementById('userName').textContent = current.username || '-';
+  }
+}
+
 async function mountView() {
+  if (loginVisible) return;
   if (typeof activeCleanup === 'function') activeCleanup();
   activeCleanup = null;
   const route = currentRoute();
@@ -69,6 +82,7 @@ function bindShell() {
   document.getElementById('topRefresh').onclick = () => {
     window.dispatchEvent(new Event('shipyard:refresh'));
   };
+  document.getElementById('logoutBtn').onclick = handleLogout;
   window.addEventListener('hashchange', mountView);
 }
 
@@ -102,11 +116,75 @@ function bindSSE() {
   });
 }
 
-function bootstrap() {
-  bindShell();
+// teardownShell 拆除实时连接与当前视图，登录页不保留任何业务数据。
+function teardownShell() {
+  if (sseConn) {
+    sseConn.close();
+    sseConn = null;
+  }
+  if (typeof activeCleanup === 'function') {
+    activeCleanup();
+    activeCleanup = null;
+  }
+  runStatusCache.clear();
+}
+
+// showLogin 切到登录页：清会话、清导航，再渲染登录卡片。
+function showLogin(message) {
+  const alreadyVisible = loginVisible;
+  loginVisible = true;
+  teardownShell();
+  resetSession();
+  document.getElementById('nav').innerHTML = '';
+  const content = document.getElementById('content');
+  if (!alreadyVisible) {
+    content.innerHTML = '';
+    loginCleanup = renderLogin(content, async () => {
+      await enterShell();
+    });
+    if (message) toast(message, 'info');
+  }
+}
+
+// enterShell 登录成功后进入主界面：恢复布局、渲染导航、拉首屏数据并建立 SSE。
+async function enterShell() {
+  loginVisible = false;
+  if (typeof loginCleanup === 'function') {
+    loginCleanup();
+    loginCleanup = null;
+  }
+  document.body.classList.remove('auth-screen');
+  renderUserBlock();
   renderNav();
-  mountView();
+  await mountView();
   bindSSE();
+}
+
+async function handleLogout() {
+  try {
+    await logout();
+  } catch {
+    /* 网络异常也以本地清会话为准 */
+  }
+  showLogin('已退出登录');
+}
+
+async function bootstrap() {
+  bindShell();
+  // 任一请求 401：清会话并回到登录页，避免后续请求继续 401 刷屏。
+  setUnauthorizedHandler(() => showLogin('登录已失效，请重新登录'));
+
+  if (!getToken()) {
+    showLogin();
+    return;
+  }
+  try {
+    await fetchMe();
+    await enterShell();
+  } catch {
+    // 令牌失效由统一 401 处理；其他异常也回到登录页，避免停留在空白界面。
+    showLogin();
+  }
 }
 
 bootstrap();
